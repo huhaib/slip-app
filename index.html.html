@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Slip Tracking Web App</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+
+<style>
+body {font-family: Arial, sans-serif;margin:0;background:#f4f6f9;} 
+header {background:#2c3e50;color:white;padding:14px;text-align:center;} 
+.container { padding:15px; max-width:1100px; margin:auto }
+.card {background:white;padding:16px;border-radius:10px;margin-bottom:14px;box-shadow:0 2px 8px rgba(0,0,0,0.08);} 
+input, button, select {padding:10px;margin:6px 0;width:100%;border-radius:6px;border:1px solid #ccc;font-size:14px;} 
+button {background:#3498db;color:white;border:none;font-weight:bold;cursor:pointer;} 
+button:hover { opacity:.9 }
+
+.tableWrap {overflow-x:auto}
+table { width:100%; border-collapse:collapse; background:white }
+th, td { border:1px solid #ddd; padding:8px; font-size:13px; text-align:center }
+th { background:#34495e; color:white }
+
+.hidden { display:none }
+.rowflex { display:flex; gap:10px; flex-wrap:wrap }
+.rowflex > * { flex:1 }
+.badge { padding:4px 10px; border-radius:20px; font-size:12px; font-weight:bold }
+.admin { background:#27ae60; color:white }
+.staff { background:#7f8c8d; color:white }
+.navbtn { background:#f39c12; color:#222 }
+.delMulti {background:#e74c3c}
+.loginBox {max-width:380px;margin:60px auto}
+</style>
+</head>
+<body>
+
+<header>
+<h2>Slip Tracking System</h2>
+</header>
+
+<!-- LOGIN -->
+<div id="loginCard" class="container loginBox">
+  <div class="card">
+    <h3>User Login</h3>
+    <select id="loginRole">
+      <option value="staff">Staff</option>
+      <option value="admin">Admin</option>
+    </select>
+    <input id="loginUser" placeholder="Username">
+    <input id="loginPass" type="password" placeholder="Password">
+    <button onclick="login()">Login</button>
+  </div>
+</div>
+
+<!-- APP -->
+<div id="app" class="container hidden">
+
+<div class="card">
+<div class="rowflex">
+<div>Welcome <span id="who"></span></div>
+<button class="navbtn" onclick="showPage('slipPage')">Slip Page</button>
+<button class="navbtn" onclick="showPage('salesmanPage')">Salesman Report</button>
+<button class="navbtn adminOnly hidden" onclick="showPage('adminPage')">Admin Panel</button>
+<button onclick="logout()">Logout</button>
+</div>
+</div>
+
+<div id="slipPage">
+
+<div class="card">
+<h3>Excel Status</h3>
+<div id="excelStatus">No excel loaded</div>
+<input type="file" id="excelFile" accept=".xlsx,.xls" onchange="loadExcel()">
+<button onclick="loadExcel()">Load / Replace Excel</button>
+</div>
+
+<div class="card">
+<h3>Search Slip / Date / Time</h3>
+<input id="searchBox" placeholder="Type or scan slip no / date / time" oninput="liveSearchHint()">
+<button onclick="searchSlip()">Search & Save</button>
+<button onclick="clearSearch()" class="navbtn">Refresh Search</button>
+</div>
+
+<div class="card">
+<h3>Saved Slips (Newest Top)</h3>
+<button onclick="exportExcel()">Export Excel</button>
+<button onclick="exportPDF()" class="navbtn">Export PDF</button>
+<button class="delMulti adminOnly" onclick="deleteSelected()">Delete Selected</button>
+<div class="tableWrap">
+<table id="savedTable">
+<thead>
+<tr>
+<th class="adminOnly"><input type="checkbox" id="chkAll" onclick="toggleAll(this)"></th>
+<th>SEARCH DATE</th>
+<th>SLIPNO</th>
+<th>SALESMAN</th>
+<th>SMANNAME</th>
+<th>SLIPAMT</th>
+<th>TIMESTART</th>
+<th>TIMEEND</th>
+</tr>
+</thead>
+<tbody></tbody>
+</table>
+</div>
+</div>
+
+</div>
+
+<div id="salesmanPage" class="hidden">
+<div class="card">
+<h3>Salesman Report</h3>
+<button onclick="printSalesmanReport()">Print Report</button>
+<button onclick="exportSalesmanExcel()" class="navbtn">Export Excel</button>
+<div class="tableWrap">
+<table id="salesmanTable">
+<thead><tr><th>SALESMAN</th><th>SMANNAME</th><th>COUNT</th><th>TOTAL</th></tr></thead>
+<tbody></tbody>
+</table>
+</div>
+</div>
+</div>
+
+<div id="adminPage" class="hidden">
+<div class="card">
+<h3>Admin Control Panel</h3>
+<div class="rowflex">
+<input id="newUser" placeholder="Username">
+<input id="newPass" placeholder="Password">
+<select id="newRole">
+<option value="staff">Staff</option>
+<option value="admin">Admin</option>
+</select>
+</div>
+<button onclick="addUser()">Add User</button>
+</div>
+
+<div class="card">
+<h3>User List</h3>
+<div class="tableWrap">
+<table id="userTable"><thead><tr>
+<th>USERNAME</th><th>PASSWORD</th><th>ROLE</th><th>DEL</th>
+</tr></thead>
+<tbody></tbody>
+</table>
+</div>
+</div>
+</div>
+
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script>
+
+// ---------- SAFE STORAGE ----------
+function loadJSON(key, def){ try{return JSON.parse(localStorage.getItem(key))||def}catch(e){return def} }
+let excelData = loadJSON('excelData', []);
+let savedSlips = loadJSON('savedSlips', []);
+let users = loadJSON('users', null);
+
+// force default users if corrupted
+if(!users || !Array.isArray(users) || !users.length){
+ users=[
+  {user:'admin',pass:'admin123',role:'admin'},
+  {user:'staff',pass:'staff123',role:'staff'}
+ ];
+ localStorage.setItem('users',JSON.stringify(users));
+}
+if(!users){ users=[{user:'admin',pass:'admin123',role:'admin'},{user:'staff',pass:'staff123',role:'staff'}]; localStorage.setItem('users',JSON.stringify(users)); }
+let currentUser=null;
+
+// ---------- LOGIN ----------
+function login(){
+ const u = loginUser.value.trim();
+ const p = loginPass.value.trim();
+ const r = loginRole.value;
+
+ // reload users fresh from storage (safety)
+ users = loadJSON('users', []);
+ if(!users.length){
+   users = [
+     {user:'admin',pass:'admin123',role:'admin'},
+     {user:'staff',pass:'staff123',role:'staff'}
+   ];
+   localStorage.setItem('users', JSON.stringify(users));
+ }
+
+ const f = users.find(x => x.user === u && x.pass === p && x.role === r);
+ if(!f){
+   alert('Login failed');
+   loginPass.value='';
+   loginUser.focus();
+   return;
+ }
+
+ localStorage.setItem('currentUser', JSON.stringify(f));
+ startApp();
+}
+loginUser.onkeydown=e=>{ if(e.key==='Enter') loginPass.focus(); }
+loginPass.onkeydown=e=>{ if(e.key==='Enter') login(); }
+function logout(){ localStorage.removeItem('currentUser'); location.reload(); }
+
+function startApp(){
+ currentUser=loadJSON('currentUser',null);
+ if(!currentUser) return;
+ loginCard.classList.add('hidden');
+ app.classList.remove('hidden');
+ who.innerHTML=currentUser.user+' <span class="badge '+currentUser.role+'">'+currentUser.role+'</span>';
+ document.querySelectorAll('.adminOnly').forEach(e=>e.classList.toggle('hidden',currentUser.role!=='admin'));
+ renderSaved(); updateExcelStatus();
+
+}
+
+// ===== EXPORT =====
+function exportExcel(){
+ if(!savedSlips.length) return alert('No data to export');
+ const ws = XLSX.utils.json_to_sheet(savedSlips);
+ const wb = XLSX.utils.book_new();
+ XLSX.utils.book_append_sheet(wb, ws, 'Slips');
+ XLSX.writeFile(wb, 'saved_slips.xlsx');
+}
+
+function exportPDF(){
+ if(!savedSlips.length) return alert('No data to export');
+ let html = `
+ <html><head><title>Slip Report</title>
+ <style>
+ body{font-family:Arial;padding:30px}
+ h1{text-align:center;margin-bottom:5px}
+ h3{text-align:center;margin-top:0;color:#555}
+ table{width:100%;border-collapse:collapse;margin-top:20px}
+ th,td{border:1px solid #333;padding:8px;font-size:12px;text-align:center}
+ th{background:#2c3e50;color:#fff}
+ .foot{margin-top:20px;font-size:12px;text-align:right;color:#555}
+ </style></head><body>
+ <h1>Saved Slip Report</h1>
+ <h3>Generated: ${nowStamp()}</h3>
+ <table>
+ <tr>
+ <th>#</th><th>Search Date</th><th>SlipNo</th><th>Salesman</th><th>Name</th><th>Amount</th><th>TimeStart</th><th>TimeEnd</th>
+ </tr>`;
+ savedSlips.forEach((r,i)=>{
+  html += `<tr>
+  <td>${i+1}</td>
+  <td>${r.SEARCHDATE||''}</td>
+  <td>${r.SLIPNO||''}</td>
+  <td>${r.SALESMAN||''}</td>
+  <td>${r.SMANNAME||''}</td>
+  <td>${r.SLIPAMT||''}</td>
+  <td>${r.TIMESTART||''}</td>
+  <td>${r.TIMEEND||''}</td>
+  </tr>`;
+ });
+ html += `</table>
+ <div class="foot">Slip Tracking System</div>
+ </body></html>`;
+ const w = window.open('','_blank');
+ w.document.write(html);
+ w.document.close();
+ w.print();
+}
+startApp();
+
+function updateExcelStatus(){ excelStatus.innerText = excelData.length?'Excel loaded':'No excel loaded'; }
+
+// ---------- NAV ----------
+function showPage(id){ ['slipPage','salesmanPage','adminPage'].forEach(p=>document.getElementById(p).classList.add('hidden')); document.getElementById(id).classList.remove('hidden'); if(id==='salesmanPage') renderSalesman(); if(id==='adminPage') renderUsers(); }
+
+// ---------- EXCEL LOAD + AUTO HEADER DETECT ----------
+function loadExcel(){
+ if(!currentUser){ alert('Please login first'); return; }
+ if(currentUser.role!=='admin') return alert('Only admin');
+ const f=excelFile.files[0]; if(!f) return alert('Select excel');
+ const r=new FileReader();
+ r.onload=e=>{
+  const wb=XLSX.read(e.target.result,{type:'binary'});
+  const raw=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,blankrows:false});
+
+  // auto detect header row (first row containing SLIP or SALESMAN word)
+  let headerIndex = raw.findIndex(row=> row && row.some(c=> /slip|sales/i.test(String(c))));
+  if(headerIndex<0) headerIndex=0;
+
+  excelData = raw.slice(headerIndex);
+  localStorage.setItem('excelData',JSON.stringify(excelData));
+  updateExcelStatus();
+  alert('Excel auto loaded');
+ };
+ r.readAsBinaryString(f);
+}
+
+// ---------- HELPERS ----------
+function norm(v){ if(v==null) return ''; let s=String(v).toLowerCase().replace(/[^0-9a-z]/g,''); if(/^0+\d+$/.test(s)) s=String(parseInt(s,10)); return s; }
+function fmt(v){ if(typeof v==='number'){ const d=XLSX.SSF.parse_date_code(v); if(!d) return v; return new Date(d.y,d.m-1,d.d,d.H,d.M,d.S).toLocaleString('en-GB'); } return String(v||''); }
+function nowStamp(){ return new Date().toLocaleString('en-GB'); }
+
+function findCol(head, names){
+ for(const n of names){
+  const i=head.findIndex(h=>norm(h)===norm(n));
+  if(i>=0) return i;
+ }
+ return -1;
+}
+
+// ---------- SEARCH WITH FLEX HEADER ----------
+function searchSlip(){
+ if(excelData.length<2){ alert('Upload excel first'); clearSearch(); return; }
+ const q=norm(searchBox.value);
+ if(!q){ clearSearch(); return; }
+
+ const head=excelData[0];
+ const rows=excelData.slice(1);
+ const row=rows.find(r=>r && r.some(c=> norm(c).includes(q) || norm(fmt(c)).includes(q)));
+ if(!row){ alert('Data not found — enter slip no'); clearSearch(); return; }
+
+ const cSLIP = findCol(head,['SLIPNO','SLIP NO','SLIP']);
+ const cSM = findCol(head,['SALESMAN','SMAN']);
+ const cSMN = findCol(head,['SMANNAME','SALESMANNAME','NAME']);
+ const cAMT = findCol(head,['SLIPAMT','AMOUNT']);
+ const cTS = findCol(head,['TIMESTART','TIME START']);
+ const cTE = findCol(head,['TIMEEND','TIME END']);
+
+ const obj={
+  SEARCHDATE: nowStamp(),
+  SLIPNO: row[cSLIP],
+  SALESMAN: row[cSM],
+  SMANNAME: row[cSMN],
+  SLIPAMT: row[cAMT],
+  TIMESTART: fmt(row[cTS]),
+  TIMEEND: fmt(row[cTE])
+ };
+
+ if(!obj.SLIPNO){ alert('SlipNo column not found'); clearSearch(); return; }
+ if(savedSlips.some(s=>norm(s.SLIPNO)===norm(obj.SLIPNO))){ alert('Already saved'); clearSearch(); return; }
+
+ savedSlips.unshift(obj);
+ localStorage.setItem('savedSlips',JSON.stringify(savedSlips));
+ renderSaved();
+ clearSearch();
+ // no success alert — silent save
+}
+searchBox.onkeydown=e=>{ if(e.key==='Enter') searchSlip(); }
+function clearSearch(){ searchBox.value=''; searchBox.focus(); }
+
+// live refresh helper (scanner assist only — no auto save on typing)
+function liveSearchHint(){
+ const v = searchBox.value.trim();
+ if(v==='') return;
+ // do nothing — save only on Enter key or Search button
+}
+
+// ---------- TABLE ----------
+function renderSaved(){
+ const tb=document.querySelector('#savedTable tbody'); tb.innerHTML='';
+ savedSlips.forEach((r,i)=>{
+  const tr=document.createElement('tr');
+  tr.innerHTML=`<td class="adminOnly"><input type="checkbox" class="rowChk" value="${i}"></td>
+  <td>${r.SEARCHDATE||''}</td><td>${r.SLIPNO||''}</td><td>${r.SALESMAN||''}</td>
+  <td>${r.SMANNAME||''}</td><td>${r.SLIPAMT||''}</td>
+  <td>${r.TIMESTART||''}</td><td>${r.TIMEEND||''}</td>`;
+  tb.appendChild(tr);
+ });
+ document.querySelectorAll('.adminOnly').forEach(e=>e.classList.toggle('hidden',currentUser.role!=='admin'));
+}
+function toggleAll(el){ document.querySelectorAll('.rowChk').forEach(c=>c.checked=el.checked); }
+
+function deleteSelected(){
+ if(currentUser.role!=='admin') return;
+ const ids=[...document.querySelectorAll('.rowChk:checked')].map(c=>+c.value);
+ if(!ids.length) return alert('Select rows');
+ const pass=prompt('Enter admin password');
+ if(pass!==currentUser.pass) return alert('Wrong password');
+ savedSlips=savedSlips.filter((_,i)=>!ids.includes(i));
+ localStorage.setItem('savedSlips',JSON.stringify(savedSlips));
+ renderSaved();
+}
+
+// ---------- SALESMAN ----------
+function renderSalesman(){
+ const map={};
+ savedSlips.forEach(r=>{
+  const k=r.SALESMAN+'|'+r.SMANNAME;
+  if(!map[k]) map[k]={SALESMAN:r.SALESMAN,SMANNAME:r.SMANNAME,COUNT:0,TOTAL:0};
+  map[k].COUNT++; map[k].TOTAL+=parseFloat(r.SLIPAMT)||0;
+ });
+ const tb=salesmanTable.querySelector('tbody'); tb.innerHTML='';
+ Object.values(map).forEach(r=>{
+  const tr=tb.insertRow(); tr.insertCell().innerText=r.SALESMAN;
+  tr.insertCell().innerText=r.SMANNAME; tr.insertCell().innerText=r.COUNT;
+  tr.insertCell().innerText=r.TOTAL.toFixed(2);
+ });
+}
+
+function exportSalesmanExcel(){
+ const rows = [...salesmanTable.querySelectorAll('tbody tr')];
+ if(!rows.length){ alert('No report data'); return; }
+ const data = rows.map(tr=>{
+  const tds = tr.querySelectorAll('td');
+  return {
+   SALESMAN: tds[0].innerText,
+   SMANNAME: tds[1].innerText,
+   COUNT: tds[2].innerText,
+   TOTAL: tds[3].innerText
+  };
+ });
+ const ws = XLSX.utils.json_to_sheet(data);
+ const wb = XLSX.utils.book_new();
+ XLSX.utils.book_append_sheet(wb, ws, 'SalesmanReport');
+ XLSX.writeFile(wb, 'salesman_report.xlsx');
+}
+
+function printSalesmanReport(){
+ const rows = [...salesmanTable.querySelectorAll('tbody tr')];
+ if(!rows.length){ alert('No report data'); return; }
+
+ // calculate grand totals
+ let grandCount = 0;
+ let grandTotal = 0;
+ rows.forEach(tr=>{
+   const tds = tr.querySelectorAll('td');
+   grandCount += parseFloat(tds[2].innerText)||0;
+   grandTotal += parseFloat(tds[3].innerText)||0;
+ });
+
+ let html = `
+ <html><head><title>Salesman Report</title>
+ <style>
+ body{font-family:Arial;padding:30px}
+ .head{display:flex;justify-content:space-between;align-items:center}
+ h1{margin:0}
+ .meta{color:#555;font-size:13px}
+ table{width:100%;border-collapse:collapse;margin-top:20px}
+ th,td{border:1px solid #222;padding:10px;font-size:13px;text-align:center}
+ th{background:#2c3e50;color:#fff}
+ tfoot td{font-weight:bold;background:#ecf0f1}
+ .foot{margin-top:25px;font-size:12px;text-align:right;color:#555}
+ </style></head><body>
+
+ <div class="head">
+   <h1>Salesman Summary Report</h1>
+   <div class="meta">Generated: ${nowStamp()}</div>
+ </div>
+
+ <table>
+ <thead>
+ <tr><th>#</th><th>Salesman</th><th>Name</th><th>Count</th><th>Total Amount</th></tr>
+ </thead>
+ <tbody>`;
+
+ rows.forEach((tr,i)=>{
+  const tds = tr.querySelectorAll('td');
+  html += `<tr>
+   <td>${i+1}</td>
+   <td>${tds[0].innerText}</td>
+   <td>${tds[1].innerText}</td>
+   <td>${tds[2].innerText}</td>
+   <td>${tds[3].innerText}</td>
+  </tr>`;
+ });
+
+ html += `</tbody>
+ <tfoot>
+  <tr>
+   <td colspan="3">GRAND TOTAL</td>
+   <td>${grandCount}</td>
+   <td>${grandTotal.toFixed(2)}</td>
+  </tr>
+ </tfoot>
+ </table>
+
+ <div class="foot">Slip Tracking System — Confidential Report</div>
+ </body></html>`;
+
+ const w = window.open('','_blank');
+ w.document.write(html);
+ w.document.close();
+ w.print();
+}
+
+// ---------- USERS ----------
+function addUser(){ if(currentUser.role!=='admin') return; const u=newUser.value.trim(),p=newPass.value.trim(),r=newRole.value; if(!u||!p) return; users.push({user:u,pass:p,role:r}); localStorage.setItem('users',JSON.stringify(users)); renderUsers(); }
+function renderUsers(){ const tb=userTable.querySelector('tbody'); tb.innerHTML=''; users.forEach((u,i)=>{ const tr=tb.insertRow(); tr.insertCell().innerText=u.user; tr.insertCell().innerText=u.pass; tr.insertCell().innerText=u.role; const td=tr.insertCell(); const b=document.createElement('button'); b.textContent='Delete'; b.onclick=()=>{users.splice(i,1);localStorage.setItem('users',JSON.stringify(users));renderUsers();}; td.appendChild(b); }); }
+
+updateExcelStatus();
+</script>
+</body>
+</html>
